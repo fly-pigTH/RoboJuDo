@@ -40,6 +40,23 @@ class MujocoEnvCfg(EnvCfg):
     """Randomize the robot's yaw heading on each spawn/reborn (useful for testing heading alignment)."""
 
 
+class TrampolineMujocoEnvCfg(MujocoEnvCfg):
+    """Configuration for :class:`TrampolineMujocoEnv` loading an exported ``dyad-loco`` bundle."""
+
+    env_type: str = "TrampolineMujocoEnv"
+    is_sim: bool = True
+
+    bundle_dir: str = ""
+    clip: int | str = 0
+    joint_prefix: str = "robot/"
+    headless: bool = False
+    sim_dt: float = 0.002
+    sim_decimation: int = 10
+    born_place_align: bool = False
+    update_with_fk: bool = False
+    visualize_extras: bool = False
+
+
 class RobotEnvCfg(EnvCfg):
     env_type: str = "DummyEnv"
     is_sim: bool = False

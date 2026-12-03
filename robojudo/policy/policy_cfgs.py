@@ -427,3 +427,33 @@ class TwistPolicyCfg(PolicyCfg):
     @property
     def mimic_obs_other_ids(self) -> list[int]:
         return [f for f in range(self.mimic_obs_total_degrees) if f not in self.mimic_obs_wrist_ids]
+
+
+class SuperMimicPolicyCfg(PolicyCfg):
+    """Configuration for :class:`SuperMimicPolicy` loading a ``dyad-loco`` ONNX bundle."""
+
+    policy_type: str = "SuperMimicPolicy"
+    disable_autoload: bool = True
+
+    bundle_dir: str = ""
+    clip: int | str = 0
+    joint_prefix: str = "robot/"
+    ort_device: str = "cpu"
+    align_heading: bool = True
+    auto_play: bool = True
+
+    action_scale: float = 1.0
+    action_clip: float | None = None
+    action_beta: float = 1.0
+
+    # Placeholder DoF configs; replaced at runtime from bundle manifest.json / scene.zip.
+    obs_dof: DoFConfig = DoFConfig(joint_names=["placeholder"], default_pos=[0.0])
+    action_dof: DoFConfig = DoFConfig(joint_names=["placeholder"], default_pos=[0.0])
+
+    @property
+    def policy_name(self) -> str:
+        return str(self.clip)
+
+    @property
+    def policy_file(self) -> str:
+        return f"{self.bundle_dir}/policy.onnx" if self.bundle_dir else ""
