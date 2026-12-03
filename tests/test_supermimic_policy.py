@@ -27,6 +27,15 @@ def _bundle_path() -> Path | None:
     return None
 
 
+def _stage2_bundle_path() -> Path | None:
+    env_val = os.environ.get("STAGE2_BUNDLE", "")
+    if env_val:
+        p = Path(env_val).expanduser()
+        if p.is_dir():
+            return p
+    return None
+
+
 def test_pack_term_major_and_clip_resolver():
     hist = np.arange(2 * 5, dtype=np.float32).reshape(2, 5)
     packed = pack_term_major(hist, [2, 3])
@@ -169,5 +178,74 @@ def test_robojudo_locomimic_pipeline_instantiation():
         assert len(pipeline.policy_manager.policies) == 5  # 1 loco + 4 trampoline clips
         pipeline.step()
         assert np.isfinite(pipeline.env.data.qpos).all()
+    finally:
+        pipeline.env.shutdown()
+
+
+@pytest.mark.skipif(_bundle_path() is None, reason="SUPERMIMIC_BUNDLE not set")
+def test_supermimic_start_frame_and_parity_preservation():
+    bundle = _bundle_path()
+    assert bundle is not None
+
+    base = SuperMimicPolicy(G1SuperMimicPolicyCfg(bundle_dir=str(bundle), clip="tuck_jump"))
+    full_len = base.clip_length
+    offset = 25
+    sliced = SuperMimicPolicy(
+        G1SuperMimicPolicyCfg(bundle_dir=str(bundle), clip="tuck_jump", start_frame=offset)
+    )
+    assert sliced.start_frame == offset
+    assert sliced.clip_length == full_len - offset
+
+    parity = sliced.verify_parity(atol=2e-5, rtol=2e-4)
+    assert parity["obs_max_abs_err"] < 1e-6
+    assert parity["action_max_abs_err"] < 1e-5
+    assert sliced.clip_name == "tuck_jump"
+    assert sliced.start_frame == offset
+    assert sliced.clip_length == full_len - offset
+
+    with pytest.raises(ValueError, match="out of range"):
+        sliced.set_clip("tuck_jump", start_frame=-1)
+    with pytest.raises(ValueError, match="out of range"):
+        sliced.set_clip("tuck_jump", start_frame=full_len - 1)
+
+
+@pytest.mark.skipif(_stage2_bundle_path() is None, reason="STAGE2_BUNDLE not set")
+def test_stage2_h1_fall_and_get_up_trampoline_sim2sim():
+    bundle = _stage2_bundle_path()
+    assert bundle is not None
+
+    cfg = ConfigManager("g1_supermimic_trampoline").get_cfg()
+    cfg.policy.bundle_dir = str(bundle)
+    cfg.policy.clip = "fallAndGetUp3_subject1"
+    cfg.policy.start_frame = 3200
+    cfg.env.bundle_dir = str(bundle)
+    cfg.env.clip = "fallAndGetUp3_subject1"
+    cfg.env.start_frame = 3200
+    cfg.env.headless = True
+    cfg.ctrl = []
+
+    pipeline = RlPipeline(cfg)
+    try:
+        inner = pipeline._inner_policy()
+        parity = inner.verify_parity(atol=2e-5, rtol=2e-4)
+        assert parity["obs_max_abs_err"] < 1e-6
+        assert parity["action_max_abs_err"] < 1e-5
+        assert inner.clip_name == "fallAndGetUp3_subject1"
+        assert inner.start_frame == 3200
+
+        min_z = float("inf")
+        max_sag = 0.0
+        max_tilt = 0.0
+        for _ in range(320):  # 6.4s covers one full fall-to-prone + stand-up cycle on trampoline
+            pipeline.step()
+            min_z = min(min_z, float(pipeline.env.base_pos[2]))
+            max_sag = max(max_sag, float(pipeline.env.get_trampoline_sag_m()))
+            g_b = Rotation.from_quat(pipeline.env.base_quat).inv().apply([0.0, 0.0, -1.0])
+            max_tilt = max(max_tilt, float(np.degrees(np.arccos(np.clip(-g_b[2], -1.0, 1.0)))))
+
+        assert np.isfinite(pipeline.env.data.qpos).all()
+        assert max_sag > 0.05  # confirms elastic trampoline depression
+        assert min_z < 0.35 and max_tilt > 55.0  # confirms deep fall phase
+        assert float(pipeline.env.base_pos[2]) > 0.65  # confirms standing recovery
     finally:
         pipeline.env.shutdown()

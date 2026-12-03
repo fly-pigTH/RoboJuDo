@@ -437,6 +437,7 @@ class SuperMimicPolicyCfg(PolicyCfg):
 
     bundle_dir: str = ""
     clip: int | str = 0
+    start_frame: int = 0
     joint_prefix: str = "robot/"
     ort_device: str = "cpu"
     align_heading: bool = True

@@ -48,6 +48,7 @@ class TrampolineMujocoEnvCfg(MujocoEnvCfg):
 
     bundle_dir: str = ""
     clip: int | str = 0
+    start_frame: int = 0
     joint_prefix: str = "robot/"
     headless: bool = False
     sim_dt: float = 0.002

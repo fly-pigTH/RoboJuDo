@@ -300,14 +300,16 @@ class SuperMimicPolicy(Policy):
         self._clip: dict[str, np.ndarray] = {}
         self._clip_root_rot: Rotation = Rotation.identity()
         self._clip_len = 0
+        self._start_frame = int(cfg_policy.start_frame)
         self._pbar: ProgressBar | None = None
 
-        self.set_clip(cfg_policy.clip)
+        self.set_clip(cfg_policy.clip, start_frame=self._start_frame)
         self.reset()
 
         logger.info(
             f"[SuperMimicPolicy] Loaded bundle={self.bundle_dir.name}, "
-            f"clip={self._clip_idx}:{self._clip_name} ({self._clip_len} frames @ {self.freq} Hz), "
+            f"clip={self._clip_idx}:{self._clip_name} "
+            f"(start={self._start_frame}, {self._clip_len} frames @ {self.freq} Hz), "
             f"H={self._history_length}, goal={self._goal_frames}x{self._goal_stride}, "
             f"obs_dim={expected_obs_dim}"
         )
@@ -328,18 +330,28 @@ class SuperMimicPolicy(Policy):
     def clip_length(self) -> int:
         return self._clip_len
 
-    def set_clip(self, clip: int | str) -> None:
+    @property
+    def start_frame(self) -> int:
+        return self._start_frame
+
+    def set_clip(self, clip: int | str, *, start_frame: int = 0) -> None:
         """Select active reference motion clip by integer index or clip name."""
         idx = resolve_clip_index(self._motion_names, clip)
         start = 0 if idx == 0 else self._motion_ends[idx - 1]
         end = self._motion_ends[idx]
         if end <= start:
             raise ValueError(f"Empty motion slice [{start}, {end}) for clip {idx}")
+        if start_frame < 0 or start + start_frame >= end - 1:
+            raise ValueError(
+                f"start_frame={start_frame} out of range for clip {self._motion_names[idx]} "
+                f"(len={end - start})"
+            )
         self._clip_idx = idx
         self._clip_name = self._motion_names[idx]
-        self._clip = {k: v[start:end].copy() for k, v in self._archive.items()}
+        self._start_frame = int(start_frame)
+        self._clip = {k: v[start + self._start_frame : end].copy() for k, v in self._archive.items()}
         self._clip_root_rot = _rotation_from_wxyz(self._clip["root_quat_w"])
-        self._clip_len = end - start
+        self._clip_len = end - (start + self._start_frame)
 
     def get_clip_initial_state(self) -> dict[str, np.ndarray]:
         """Return frame-0 reference state for exact Sim2Sim environment spawning."""
@@ -503,8 +515,9 @@ class SuperMimicPolicy(Policy):
         if not parity_path.is_file():
             raise ValueError(f"Bundle does not contain parity.npz: {parity_path}")
         saved_clip = self._clip_idx
+        saved_start = self._start_frame
         try:
-            self.set_clip(0)
+            self.set_clip(0, start_frame=0)
             self.reset()
             parity = np.load(parity_path)
             expected_obs = parity["observation"][0]
@@ -537,5 +550,5 @@ class SuperMimicPolicy(Policy):
             np.testing.assert_allclose(actual_raw_action, expected_action, atol=atol, rtol=rtol)
             return {"obs_max_abs_err": obs_max_err, "action_max_abs_err": act_max_err}
         finally:
-            self.set_clip(saved_clip)
+            self.set_clip(saved_clip, start_frame=saved_start)
             self.reset()

@@ -139,21 +139,20 @@ class TrampolineMujocoEnv(Environment):
         with np.load(motions_path, allow_pickle=True) as archive:
             self._motion_names = [str(x) for x in archive["motion_names"]]
             self._motion_ends = [int(x) for x in archive["motion_ends"]]
-            self._motion_init_states: list[dict[str, np.ndarray]] = []
-            for idx in range(len(self._motion_names)):
-                s = 0 if idx == 0 else self._motion_ends[idx - 1]
-                self._motion_init_states.append(
-                    {
-                        "root_pos_w": archive["root_pos_w"][s].copy(),
-                        "root_quat_w": archive["root_quat_w"][s].copy(),
-                        "root_lin_vel_w": archive["root_lin_vel_w"][s].copy(),
-                        "root_ang_vel_w": archive["root_ang_vel_w"][s].copy(),
-                        "joint_pos": archive["joint_pos"][s].copy(),
-                        "joint_vel": archive["joint_vel"][s].copy(),
-                    }
+            self._motion_archive = {
+                key: archive[key].copy()
+                for key in (
+                    "root_pos_w",
+                    "root_quat_w",
+                    "root_lin_vel_w",
+                    "root_ang_vel_w",
+                    "joint_pos",
+                    "joint_vel",
                 )
+            }
 
         self._clip_idx = resolve_clip_index(self._motion_names, cfg_env.clip)
+        self._start_frame = int(cfg_env.start_frame)
         self.random_heading = cfg_env.random_heading
         self.headless = bool(cfg_env.headless)
         self.viewer = None
@@ -180,9 +179,21 @@ class TrampolineMujocoEnv(Environment):
         self.last_time = time.time()
         self.update()
 
-    def set_clip(self, clip: int | str) -> None:
-        """Select which clip's frame-0 pose is used on ``reborn()``."""
+    def set_clip(self, clip: int | str, *, start_frame: int = 0) -> None:
+        """Select which clip and start frame are used on ``reborn()``."""
         self._clip_idx = resolve_clip_index(self._motion_names, clip)
+        self._start_frame = int(start_frame)
+
+    def _get_clip_start_state(self) -> dict[str, np.ndarray]:
+        s = 0 if self._clip_idx == 0 else self._motion_ends[self._clip_idx - 1]
+        e = self._motion_ends[self._clip_idx]
+        if self._start_frame < 0 or s + self._start_frame >= e - 1:
+            raise ValueError(
+                f"start_frame={self._start_frame} out of range for clip "
+                f"{self._motion_names[self._clip_idx]} (len={e - s})"
+            )
+        f = s + self._start_frame
+        return {key: val[f].copy() for key, val in self._motion_archive.items()}
 
     def _apply_random_heading(self) -> None:
         if not self.random_heading:
@@ -198,7 +209,7 @@ class TrampolineMujocoEnv(Environment):
         if init_qpos is not None:
             self.data.qpos[self._qroot : self._qroot + 7] = init_qpos
         else:
-            init = self._motion_init_states[self._clip_idx]
+            init = self._get_clip_start_state()
             start_pos = init["root_pos_w"].copy()
             if self._plugin_meta is not None:
                 start_pos[:2] = 0.0

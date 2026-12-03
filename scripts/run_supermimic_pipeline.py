@@ -65,6 +65,12 @@ def parse_args() -> argparse.Namespace:
         help="Clip index or name (e.g. seat_drop, straddle_jump, swivel_hips, tuck_jump)",
     )
     parser.add_argument(
+        "--start-frame",
+        type=int,
+        default=None,
+        help="Optional starting frame offset within the clip (default: 0)",
+    )
+    parser.add_argument(
         "--headless",
         action="store_true",
         help="Run without interactive GLFW viewer or keyboard listener",
@@ -204,6 +210,12 @@ def main() -> None:
         if hasattr(cfg.env, "clip"):
             cfg.env.clip = clip_val
 
+    if args.start_frame is not None:
+        if hasattr(cfg.policy, "start_frame"):
+            cfg.policy.start_frame = args.start_frame
+        if hasattr(cfg.env, "start_frame"):
+            cfg.env.start_frame = args.start_frame
+
     if args.random_heading and hasattr(cfg.env, "random_heading"):
         cfg.env.random_heading = True
 
@@ -227,12 +239,18 @@ def main() -> None:
     if args.flat_spawn_from_clip and hasattr(pipeline.env, "model") and not hasattr(
         pipeline.env, "_qa"
     ):
-        # Align stock flat MujocoEnv starting pose to clip frame 0 for apples-to-apples test.
+        # Align stock flat MujocoEnv starting pose to clip start_frame for apples-to-apples test.
         init = inner_policy.get_clip_initial_state()
+        limits = np.asarray(inner_policy.meta["soft_joint_pos_limits"], dtype=np.float64)
         pipeline.env.data.qpos[0:3] = [0.0, 0.0, float(init["root_pos_w"][2])]
         pipeline.env.data.qpos[3:7] = init["root_quat_w"]
-        pipeline.env.data.qpos[-pipeline.env.num_dofs :] = init["joint_pos"]
+        pipeline.env.data.qpos[-pipeline.env.num_dofs :] = np.clip(
+            init["joint_pos"], limits[:, 0], limits[:, 1]
+        )
         pipeline.env.data.qvel[:] = 0.0
+        pipeline.env.data.qvel[0:3] = init["root_lin_vel_w"]
+        rot0 = Rotation.from_quat(init["root_quat_w"][[1, 2, 3, 0]])
+        pipeline.env.data.qvel[3:6] = rot0.inv().apply(init["root_ang_vel_w"])
         pipeline.env.data.qvel[-pipeline.env.num_dofs :] = init["joint_vel"]
         mujoco.mj_forward(pipeline.env.model, pipeline.env.data)
         pipeline.env.update()
@@ -305,15 +323,21 @@ def main() -> None:
 
             if renderer is not None and cam is not None:
                 if base_pos is not None:
-                    cam.lookat[:] = [float(base_pos[0]) * 0.4, float(base_pos[1]) * 0.4, 0.55]
+                    cam.lookat[:] = [float(base_pos[0]), float(base_pos[1]), 0.50]
                 mujoco.mj_kinematics(pipeline.env.model, pipeline.env.data)
                 renderer.update_scene(pipeline.env.data, camera=cam)
                 rgb = renderer.render()
                 mode_label = "PAUSED" if getattr(inner_policy, "_paused", False) else "TRACKING"
+                cur_start_frame = int(getattr(inner_policy, "start_frame", 0))
+                clip_label = (
+                    f"{inner_policy.clip_name}@f{cur_start_frame}"
+                    if cur_start_frame > 0
+                    else inner_policy.clip_name
+                )
                 rgb = _annotate_hud(
                     rgb,
                     config_name=args.config,
-                    clip_name=inner_policy.clip_name,
+                    clip_name=clip_label,
                     step_idx=step_idx + 1,
                     total_steps=max_steps or clip_steps,
                     elapsed_s=(step_idx + 1) * pipeline.dt,
@@ -343,15 +367,18 @@ def main() -> None:
             writer.close()
         if args.keyframes_dir and captured_keyframes:
             out_dir = Path(args.keyframes_dir)
+            start_frame = int(getattr(inner_policy, "start_frame", 0))
+            suffix = f"_f{start_frame}" if start_frame > 0 else ""
             _save_contact_sheet(
                 captured_keyframes,
-                out_dir / f"{args.config}_{inner_policy.clip_name}_sheet.png",
+                out_dir / f"{args.config}_{inner_policy.clip_name}{suffix}_sheet.png",
             )
         pipeline.env.shutdown()
 
     summary = {
         "config": args.config,
         "clip": inner_policy.clip_name,
+        "start_frame": int(getattr(inner_policy, "start_frame", 0)),
         "steps": step_idx,
         "duration_s": round(step_idx * pipeline.dt, 3),
         "completed": bool(motion_completed),
