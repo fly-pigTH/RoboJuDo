@@ -21,6 +21,7 @@ from .ctrl.g1_twist_redis_ctrl_cfg import G1TwistRedisCtrlCfg  # noqa: F401
 from .env.g1_dummy_env_cfg import G1DummyEnvCfg  # noqa: F401
 from .env.g1_mujuco_env_cfg import G1_12MujocoEnvCfg, G1_23MujocoEnvCfg, G1MujocoEnvCfg  # noqa: F401
 from .env.g1_real_env_cfg import G1RealEnvCfg, G1UnitreeCfg  # noqa: F401
+from .env.g1_trampoline_env_cfg import G1TrampolineMujocoEnvCfg  # noqa: F401
 from .policy.g1_amo_policy_cfg import G1AmoPolicyCfg  # noqa: F401
 from .policy.g1_asap_policy_cfg import G1AsapLocoPolicyCfg, G1AsapPolicyCfg  # noqa: F401
 from .policy.g1_beyondmimic_policy_cfg import G1BeyondMimicPolicyCfg  # noqa: F401
@@ -28,6 +29,7 @@ from .policy.g1_h2h_policy_cfg import G1H2HPolicyCfg  # noqa: F401
 from .policy.g1_kungfubot_policy_cfg import G1KungfuBotGeneralPolicyCfg, G1KungfuBotPolicyCfg  # noqa: F401
 from .policy.g1_protomotions_tracker_cfg import ProtoMotionsTrackerPolicyCfg  # noqa: F401
 from .policy.g1_smooth_policy_cfg import G1SmoothPolicyCfg  # noqa: F401
+from .policy.g1_supermimic_policy_cfg import G1SuperMimicPolicyCfg  # noqa: F401
 from .policy.g1_twist_policy_cfg import G1TwistPolicyCfg  # noqa: F401
 from .policy.g1_unitree_policy_cfg import G1UnitreePolicyCfg, G1UnitreeWoGaitPolicyCfg  # noqa: F401
 
@@ -403,6 +405,97 @@ class g1_protomotions_tracker_real(g1_protomotions_tracker):
     ctrl: list[UnitreeCtrlCfg] = [
         UnitreeCtrlCfg(),
     ]
+    do_safety_check: bool = True
+
+
+# ======================== SuperMimic / DynaMimic ======================== #
+
+
+@cfg_registry.register
+class g1_supermimic_trampoline(RlPipelineCfg):
+    """Unitree G1 SuperMimic / DynaMimic policy on exported elastic trampoline (Sim2Sim).
+
+    Pass ``--bundle /path/to/export_bundle`` (or set ``SUPERMIMIC_BUNDLE``) via
+    ``scripts/run_supermimic_pipeline.py``.
+    """
+
+    robot: str = "g1"
+    env: G1TrampolineMujocoEnvCfg = G1TrampolineMujocoEnvCfg()
+    ctrl: list[KeyboardCtrlCfg] = [
+        KeyboardCtrlCfg(
+            triggers={
+                "r": "[MOTION_RESET]",
+                "i": "[SIM_REBORN]",
+                "o": "[SHUTDOWN]",
+                "<": "[MOTION_FADE_IN]",
+                ">": "[MOTION_FADE_OUT]",
+                ";": "[CLIP_NEXT]",
+                "'": "[CLIP_PREV]",
+            },
+        ),
+    ]
+    policy: G1SuperMimicPolicyCfg = G1SuperMimicPolicyCfg()
+
+
+@cfg_registry.register
+class g1_supermimic_flat(RlPipelineCfg):
+    """Unitree G1 SuperMimic / DynaMimic policy on stock RoboJuDo flat MuJoCo env (Sim2Sim)."""
+
+    robot: str = "g1"
+    env: G1MujocoEnvCfg = G1MujocoEnvCfg(
+        forward_kinematic=None,
+        update_with_fk=False,
+        born_place_align=False,
+    )
+    ctrl: list[KeyboardCtrlCfg] = [
+        KeyboardCtrlCfg(
+            triggers={
+                "r": "[MOTION_RESET]",
+                "i": "[SIM_REBORN]",
+                "o": "[SHUTDOWN]",
+                "<": "[MOTION_FADE_IN]",
+                ">": "[MOTION_FADE_OUT]",
+                ";": "[CLIP_NEXT]",
+                "'": "[CLIP_PREV]",
+            },
+        ),
+    ]
+    policy: G1SuperMimicPolicyCfg = G1SuperMimicPolicyCfg()
+
+
+@cfg_registry.register
+class g1_supermimic_real(RlPipelineCfg):
+    """Unitree G1 SuperMimic / DynaMimic policy on real Unitree G1 hardware (UnitreeCppEnv).
+
+    Pure proprioceptive policy (H=4 history + reference target): requires no odometry
+    and no FK; PD gains and effort limits are loaded automatically from the bundle.
+    """
+
+    robot: str = "g1"
+    env: G1RealEnvCfg = G1RealEnvCfg(
+        env_type="UnitreeCppEnv",
+        unitree=G1UnitreeCfg(
+            net_if="eth0",
+            enable_odometry=False,
+        ),
+        odometry_type="DUMMY",
+        forward_kinematic=None,
+        update_with_fk=False,
+        born_place_align=False,
+    )
+    ctrl: list[UnitreeCtrlCfg] = [
+        UnitreeCtrlCfg(
+            combination_init_buttons=[],
+            triggers={
+                "A": "[SHUTDOWN]",
+                "Start": "[MOTION_RESET]",
+                "Select": "[MOTION_FADE_OUT]",
+                "R1": "[CLIP_NEXT]",
+                "L1": "[CLIP_PREV]",
+            },
+        ),
+    ]
+    policy: G1SuperMimicPolicyCfg = G1SuperMimicPolicyCfg(auto_play=False)
     do_safety_check: bool = True
 
 

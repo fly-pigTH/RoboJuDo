@@ -21,6 +21,7 @@ from .ctrl.g1_twist_redis_ctrl_cfg import G1TwistRedisCtrlCfg  # noqa: F401
 from .env.g1_dummy_env_cfg import G1DummyEnvCfg  # noqa: F401
 from .env.g1_mujuco_env_cfg import G1_12MujocoEnvCfg, G1_23MujocoEnvCfg, G1MujocoEnvCfg  # noqa: F401
 from .env.g1_real_env_cfg import G1RealEnvCfg, G1UnitreeCfg  # noqa: F401
+from .env.g1_trampoline_env_cfg import G1TrampolineMujocoEnvCfg  # noqa: F401
 from .pipeline.g1_locomimic_pipeline_cfg import G1RlLocoMimicPipelineCfg  # noqa: F401
 from .policy.g1_amo_policy_cfg import G1AmoPolicyCfg  # noqa: F401
 from .policy.g1_asap_policy_cfg import G1AsapLocoPolicyCfg, G1AsapPolicyCfg  # noqa: F401
@@ -28,6 +29,7 @@ from .policy.g1_beyondmimic_policy_cfg import G1BeyondMimicPolicyCfg  # noqa: F4
 from .policy.g1_h2h_policy_cfg import G1H2HPolicyCfg  # noqa: F401
 from .policy.g1_kungfubot_policy_cfg import G1KungfuBotGeneralPolicyCfg, G1KungfuBotPolicyCfg  # noqa: F401
 from .policy.g1_smooth_policy_cfg import G1SmoothPolicyCfg  # noqa: F401
+from .policy.g1_supermimic_policy_cfg import G1SuperMimicPolicyCfg  # noqa: F401
 from .policy.g1_twist_policy_cfg import G1TwistPolicyCfg  # noqa: F401
 from .policy.g1_unitree_policy_cfg import G1UnitreePolicyCfg, G1UnitreeWoGaitPolicyCfg  # noqa: F401
 
@@ -242,3 +244,70 @@ class g1_locomimic_asap_full(G1RlLocoMimicPipelineCfg):
                     motion_length_s=motion_length_s,
                 )
             )
+
+
+@cfg_registry.register
+class g1_locomimic_supermimic(G1RlLocoMimicPipelineCfg):
+    """Locomotion backup + SuperMimic trampoline tricks with smooth interpolation (Sim2Sim).
+
+    Set ``SUPERMIMIC_BUNDLE=/path/to/export_bundle`` before running:
+    ``python scripts/run_pipeline.py -c g1_locomimic_supermimic``
+    """
+
+    robot: str = "g1"
+    env: G1TrampolineMujocoEnvCfg = G1TrampolineMujocoEnvCfg()
+    ctrl: list[KeyboardCtrlCfg] = [
+        KeyboardCtrlCfg(
+            triggers={
+                "i": "[SIM_REBORN]",
+                "o": "[SHUTDOWN]",
+                "]": "[POLICY_LOCO]",
+                "[": "[POLICY_MIMIC]",
+                ";": "[POLICY_SWITCH],NEXT",
+                "'": "[POLICY_SWITCH],LAST",
+            }
+        ),
+    ]
+
+    loco_policy: G1UnitreeWoGaitPolicyCfg = G1UnitreeWoGaitPolicyCfg()
+    mimic_policies: list[G1SuperMimicPolicyCfg] = [
+        G1SuperMimicPolicyCfg(clip="seat_drop"),
+        G1SuperMimicPolicyCfg(clip="swivel_hips"),
+        G1SuperMimicPolicyCfg(clip="tuck_jump"),
+        G1SuperMimicPolicyCfg(clip="straddle_jump"),
+    ]
+
+
+@cfg_registry.register
+class g1_locomimic_supermimic_real(g1_locomimic_supermimic):
+    """Locomotion standby + SuperMimic trampoline tricks for real Unitree G1 (UnitreeCppEnv).
+
+    Recommended real-robot deployment mode: hold standing/walk with locomotion policy,
+    press Start to interpolate into the selected SuperMimic trick, and automatically
+    return to locomotion when ``[MOTION_DONE]`` fires.
+    """
+
+    env: G1RealEnvCfg = G1RealEnvCfg(
+        env_type="UnitreeCppEnv",
+        unitree=G1UnitreeCfg(
+            net_if="eth0",
+            enable_odometry=False,
+        ),
+        odometry_type="DUMMY",
+        forward_kinematic=None,
+        update_with_fk=False,
+        born_place_align=False,
+    )
+    ctrl: list[UnitreeCtrlCfg] = [
+        UnitreeCtrlCfg(
+            combination_init_buttons=[],
+            triggers={
+                "A": "[SHUTDOWN]",
+                "Select": "[POLICY_LOCO]",
+                "Start": "[POLICY_MIMIC]",
+                "R1": "[POLICY_SWITCH],NEXT",
+                "L1": "[POLICY_SWITCH],LAST",
+            },
+        ),
+    ]
+    do_safety_check: bool = True
